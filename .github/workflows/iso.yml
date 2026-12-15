@@ -1,0 +1,182 @@
+name: iso
+
+# Package an already published bootc machine image into an Anaconda installer
+# ISO with bootc-image-builder. This workflow is secondary to the nightly
+# container image build: it does not change the running system's rolling update
+# path, which still follows the published OCI image through bootc upgrade.
+
+on:
+  workflow_dispatch:
+    inputs:
+      machine:
+        description: "Machine name from system.toml"
+        type: string
+        default: kde-nvidia-legacy
+      image_tag:
+        description: "Image tag to package (empty = latest)"
+        type: string
+        default: ""
+      image_type:
+        description: "bootc-image-builder output type"
+        type: choice
+        default: anaconda-iso
+        options:
+          - iso
+          - anaconda-iso
+          - bootc-installer
+      release:
+        description: "Also attach the ISO parts to a GitHub Release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  packages: read
+
+concurrency:
+  group: iso-${{ inputs.machine }}
+  cancel-in-progress: false
+
+jobs:
+  iso:
+    name: iso (${{ inputs.machine }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+
+    env:
+      REGISTRY_AUTH_FILE: /tmp/ghcr-auth.json
+      MACHINE: ${{ inputs.machine }}
+      IMAGE_TAG: ${{ inputs.image_tag }}
+      BIB: quay.io/centos-bootc/bootc-image-builder:latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Runner setup
+        uses: ./.github/actions/runner-setup
+        with:
+          min-free: 45
+          registry-user: ${{ shturl.cc/Rk }}
+          registry-token: ${{ github.token }}
+
+      # osbuild unpacks the image and roughly two thousand rpm packages into
+      # /var/lib/containers/storage. Give that store its own btrfs loopback
+      # with zstd compression so the runner overlay filesystem is not involved.
+      - name: Mount container storage on btrfs loopback
+        run: |
+          set -euo pipefail
+          img=/mnt/podman-storage.img
+          mnt=/mnt/podman-storage
+          sudo truncate -s 90G "$img"
+          sudo mkfs.btrfs -f -m single -d single "$img"
+          sudo podman system reset --force
+          loop="$(sudo losetup --find --show --direct-io=on "$img" 2>/dev/null \
+                  || sudo losetup --find --show "$img")"
+          sudo mkdir -p "$mnt"
+          sudo mount -o compress-force=zstd:2,discard=async,noatime "$loop" "$mnt"
+          sudo mkdir -p "$mnt/storage"
+          sudo mount --bind "$mnt/storage" /var/lib/containers/storage
+          df -hT /var/lib/containers/storage
+
+      - name: Validate configuration
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          python3 lib/resolve.py --check
+          python3 lib/resolve.py --machine "$MACHINE" --owner "$OWNER" >/dev/null
+
+      # Rootful pull: the builder reads the image from /var/lib/containers and
+      # runs under sudo, so the payload must be in the root store.
+      - name: Pull images
+        id: image
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          owner="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          tag="${IMAGE_TAG:-latest}"
+          ref="ghcr.io/$owner/fedora-atomic-$MACHINE:$tag"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+          sudo podman pull -q "$BIB"
+          sudo podman pull --authfile "$REGISTRY_AUTH_FILE" "$ref"
+          sudo podman images --format '{{.Repository}}:{{.Tag}}  {{.ID}}' | head -5
+
+          # The installer embeds the payload; pin the digest rather than the
+          # moving tag when inspect succeeds.
+          digest="$(sudo podman image inspect --format '{{.Digest}}' "$ref" 2>/dev/null || true)"
+          if [ -n "$digest" ]; then
+            echo "payload=${ref%:*}@$digest" >> "$GITHUB_OUTPUT"
+          else
+            echo "payload=$ref" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build installer ISO
+        run: |
+          set -euo pipefail
+          mkdir -p output
+
+          args=(
+            --type "${{ inputs.image_type }}"
+            --rootfs btrfs
+            --output /output
+            --progress verbose
+            --use-librepo=false
+            --chown "$(id -u):$(id -g)"
+          )
+          if [ "${{ inputs.image_type }}" = bootc-installer ]; then
+            args+=(--installer-payload-ref "${{ steps.image.outputs.payload }}")
+          fi
+
+          sudo podman run --rm --privileged \
+            --security-opt label=type:unconfined_t \
+            -v /var/lib/containers/storage:/var/lib/containers/storage \
+            -v "$PWD/output:/output" \
+            "$BIB" build "${args[@]}" "${{ steps.image.outputs.ref }}"
+
+          echo "--- produced ---"
+          find output -type f -name '*.iso' -printf '%p  %s bytes\n'
+
+      - name: Name and split the ISO
+        id: iso
+        run: |
+          set -euo pipefail
+          src="$(find output -type f -name '*.iso' | head -1)"
+          if [ -z "$src" ]; then
+            echo "no ISO produced" >&2
+            exit 1
+          fi
+
+          base="fedora-atomic-${MACHINE}-$(date -u +%Y%m%d-%H%M).iso"
+          mv "$src" "$base"
+          size="$(stat -c%s "$base")"
+          echo "ISO size: $size bytes"
+
+          if [ "$size" -gt $((1800 * 1024 * 1024)) ]; then
+            split -b 1800M -d -a 2 "$base" "$base.part"
+            rm -f "$base"
+          fi
+
+          ls -lh "$base"* >&2
+          echo "glob=$PWD/$base" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ inputs.image_type }}-${{ inputs.machine }}
+          path: ${{ steps.iso.outputs.glob }}*
+          retention-days: 14
+
+      - name: Attach to release
+        if: ${{ inputs.release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          stamp="$(date -u +%Y%m%d-%H%M)"
+          shopt -s nullglob
+          files=( "${{ steps.iso.outputs.glob }}"* )
+          gh release create "iso-${MACHINE}-${stamp}" "${files[@]}" \
+            --title "${{ inputs.image_type }} ${MACHINE} ${stamp}" \
+            --notes "${{ inputs.image_type }} built by bootc-image-builder for ${MACHINE}, from ${{ steps.image.outputs.ref }}. Concatenate the .part files with: cat <prefix>.iso.part* > fedora-atomic-${MACHINE}.iso"
