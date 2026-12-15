@@ -1,19 +1,27 @@
 name: build
 
 on:
+  pull_request:
+    paths:
+      - "**.toml"
+      - "**.Containerfile"
+      - "build.sh"
+      - "lib/**"
+      - ".github/workflows/build.yml"
+      - ".github/actions/runner-setup/**"
   workflow_dispatch:
     inputs:
       push:
         description: "Push the result to ghcr.io"
         type: boolean
         default: false
-
   schedule:
     - cron: "17 19 * * *"
 
+# The prepare job only reads the repository. Registry write permission is
+# limited to the job that may publish the assembled image.
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: build
@@ -23,6 +31,8 @@ jobs:
   prepare:
     name: prepare
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     outputs:
       machine: ${{ steps.list.outputs.machine }}
       push: ${{ steps.list.outputs.push }}
@@ -35,22 +45,26 @@ jobs:
           PUSH_INPUT: ${{ inputs.push }}
         run: |
           set -euo pipefail
-          # Single supported machine for this rewrite.
           machines='["kde-nvidia-legacy"]'
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$PUSH_INPUT" != "true" ]; then
-            push=false
-          else
-            push=true
-          fi
+          case "$GITHUB_EVENT_NAME" in
+            schedule) push=true ;;
+            workflow_dispatch)
+              if [ "$PUSH_INPUT" = "true" ]; then push=true; else push=false; fi
+              ;;
+            *) push=false ;;
+          esac
           echo "machine=$machines" >> "$GITHUB_OUTPUT"
           echo "push=$push" >> "$GITHUB_OUTPUT"
-          echo "building: $machines"
+          echo "building: $machines (push=$push)"
 
   build:
     name: (${{ matrix.machine }})
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
 
     env:
       REGISTRY_AUTH_FILE: /tmp/ghcr-auth.json
@@ -62,7 +76,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
 
       - name: Runner setup
         uses: ./.github/actions/runner-setup
@@ -94,7 +108,7 @@ jobs:
 
       - name: Keep build logs
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: build-log-${{ matrix.machine }}-${{ github.run_id }}
           path: build-${{ matrix.machine }}.log
