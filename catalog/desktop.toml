@@ -3,5 +3,24 @@
 [kde]
 groups = ["kde-desktop-environment"]
 packages = []
-components = ["fonts", "cli", "codecs", "system-tools", "extras"]
-remove = []
+components = ["fonts", "system-tools"]
+# ibus-libs must stay: plasma-desktop links libibus-1.0.so.5. The ibus daemon,
+# engines and GTK/Qt bindings are removed; fcitx5-rime is the active IM stack.
+remove = [
+  "ibus",
+  "ibus-anthy",
+  "ibus-chewing",
+  "ibus-hangul",
+  "ibus-libpinyin",
+  "ibus-m17n",
+  "ibus-table-chinese-cangjie",
+  "ibus-typing-booster",
+  "ibus-gtk2",
+  "ibus-gtk3",
+  "ibus-gtk4",
+  "ibus-qt",
+  "ibus-panel",
+  "ibus-setup",
+  "ibus-wayland",
+  "ibus-xinit",
+]
