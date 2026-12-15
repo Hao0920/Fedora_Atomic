@@ -1,0 +1,22 @@
+# Input method shelf. One entry per input method stack; its packages are
+# installed by the desktop stage, and its Rime data layer is laid down by the
+# ime stage.
+
+[fcitx5-rime]
+label = "fcitx5 + Rime (白霜 schemas + 万象 LTS model)"
+packages = [
+  "fcitx5",
+  "fcitx5-autostart",
+  "fcitx5-chinese-addons",
+  "fcitx5-configtool",
+  "fcitx5-gtk",
+  "fcitx5-gtk3",
+  "fcitx5-gtk4",
+  "fcitx5-qt",
+  "fcitx5-qt6",
+  "fcitx5-lua",
+  "fcitx5-rime",
+  "kcm-fcitx5",
+  "librime-lua",
+  "librime-octagram",
+]
