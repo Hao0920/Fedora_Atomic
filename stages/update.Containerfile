@@ -9,6 +9,8 @@
 ARG BASE
 FROM ${BASE}
 
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
 ARG KERNEL_KIND=stock
 ARG DRIVER_KIND=none
 ARG DRIVER_CLOSED=0
@@ -32,19 +34,20 @@ RUN set -eux; \
     echo "RPM changes from final full-upgrade transaction:"; \
     diff -u /tmp/rpm-before-update.txt /tmp/rpm-after-update.txt || test "$?" -eq 1; \
     case "$DRIVER_KIND" in \
-      none) echo "No out-of-tree NVIDIA module to rebuild" ;; \
+      none) \
+        echo "No out-of-tree NVIDIA module to rebuild" \
+        ;; \
       nvidia) \
-        test "$KERNEL_KIND" = ogc || { echo "NVIDIA currently requires the single-kernel OGC build path" >&2; exit 1; }; \
+        test "$KERNEL_KIND" = ogc || { echo "NVIDIA currently requires the OGC kernel build path" >&2; exit 1; }; \
         test "$DRIVER_CLOSED" = 0 || test "$DRIVER_CLOSED" = 1; \
-        kver="$(rpm -q kernel --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort -V | tail -1)"; \
+        kver="$(rpm -q kernel --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -E 'ogc' | sort -V | tail -1)"; \
         test -n "$kver"; \
-        test "$(find /usr/lib/modules -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 1; \
         test -d "/usr/lib/modules/$kver"; \
         test -d "/usr/lib/modules/$kver/build" || test -d "/usr/src/kernels/$kver"; \
         rpm -q "$AKMOD_PKG"; \
         rpm -q "kernel-devel-$kver"; \
         getent passwd akmods >/dev/null; \
-        echo "Rebuilding NVIDIA akmods after all RPM updates for kernel $kver"; \
+        echo "Rebuilding NVIDIA akmods after all RPM updates for OGC kernel $kver"; \
         akmods --force --kernels "$kver"; \
         nvidia_module="$(find "/usr/lib/modules/$kver/extra" -type f -name 'nvidia.ko*' -print -quit)"; \
         test -n "$nvidia_module"; \
@@ -58,7 +61,8 @@ RUN set -eux; \
           "Dual MIT/GPL") \
             if [ "$DRIVER_CLOSED" = 1 ]; then \
               echo "closed NVIDIA module required, but an open module was built" >&2; exit 1; \
-            fi ;; \
+            fi \
+            ;; \
           *) echo "unrecognized NVIDIA module license: $module_license" >&2; exit 1 ;; \
         esac; \
         if [ "$DRIVER_CLOSED" = 1 ]; then test "$module_license" = NVIDIA; fi; \
@@ -75,10 +79,54 @@ RUN set -eux; \
           fi; \
         done; \
         echo "Final NVIDIA modules verified in initramfs"; \
-        for pkg in akmods kmodtool kernel-devel-matched "kernel-devel-$kver" \
-                   gcc cpp make rpm-build; do \
-          if rpm -q "$pkg" >/dev/null 2>&1; then rpm -e --nodeps "$pkg"; fi; \
+        \
+        # Remove build tools only if their recursive reverse-dependency \
+        # closure contains no package outside this explicit target set. \
+        cleanup_targets=( \
+          akmods \
+          kmodtool \
+          kernel-devel-matched \
+          "kernel-devel-$kver" \
+          gcc \
+          cpp \
+          make \
+          rpm-build \
+        ); \
+        installed_cleanup_targets=(); \
+        cleanup_blocked=0; \
+        for pkg in "${cleanup_targets[@]}"; do \
+          if rpm -q "$pkg" >/dev/null 2>&1; then \
+            installed_cleanup_targets+=("$pkg"); \
+          fi; \
         done; \
+        for pkg in "${installed_cleanup_targets[@]}"; do \
+          if ! dependents="$(dnf5 repoquery --installed \
+              --whatrequires="$pkg" \
+              --recursive \
+              --queryformat='%{name}\n' 2>/dev/null | sort -u)"; then \
+            echo "Could not inspect reverse dependencies for $pkg; retaining build tools"; \
+            cleanup_blocked=1; \
+            break; \
+          fi; \
+          while IFS= read -r dependent; do \
+            [ -n "$dependent" ] || continue; \
+            case " ${cleanup_targets[*]} " in \
+              *" $dependent "*) ;; \
+              *) \
+                echo "Keeping build tools: $dependent depends on $pkg"; \
+                cleanup_blocked=1; \
+                break 2 \
+                ;; \
+            esac; \
+          done <<< "$dependents"; \
+        done; \
+        if [ "$cleanup_blocked" -eq 0 ] && [ "${#installed_cleanup_targets[@]}" -gt 0 ]; then \
+          if ! dnf5 -y remove --no-autoremove "${installed_cleanup_targets[@]}"; then \
+            echo "DNF5 refused build-tool removal; retaining the remaining packages"; \
+          fi; \
+        else \
+          echo "Build-tool removal skipped; preserving packages and their dependents"; \
+        fi; \
         rm -rf /run/akmods /var/cache/akmods /usr/lib/rpm/macros.d/macros.nvidia-closed \
           /tmp/rpm-before-update.txt /tmp/rpm-after-update.txt; \
         dnf5 -y clean all \
