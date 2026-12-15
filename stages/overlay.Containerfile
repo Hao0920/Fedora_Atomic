@@ -1,0 +1,23 @@
+# stage 7/7: static configuration, first-login scripts and the update timer.
+#
+# Whatever sits in overlay/ is added to the image, path for path. This stage is
+# last, so it can overwrite a file from any earlier stage.
+#
+# bootc rules: mutable state outside /usr is not the image's business.
+#   /usr/lib/...  rolls with the image, replaced on every upgrade
+#   /etc/...      three-way merged on upgrade, edited files get an .rpmnew
+# Prefer /usr/lib over /etc whenever both would work.
+
+ARG BASE
+FROM ${BASE}
+
+COPY overlay/ /
+
+RUN set -eux; \
+    chmod 755 /usr/libexec/im-default.sh /usr/libexec/xdg-dirs.sh; \
+    test -f /usr/lib/environment.d/90-fcitx5.conf; \
+    test -f /etc/xdg/autostart/00-im-default.desktop; \
+    test -f /etc/xdg/autostart/10-xdg-dirs.desktop; \
+    test -f /usr/lib/modprobe.d/99-nvidia.conf; \
+    test -f /etc/flatpak/remotes.d/flathub.flatpakrepo; \
+    systemctl enable bootc-fetch-apply-updates.timer
