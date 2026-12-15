@@ -1,4 +1,4 @@
-# stage 3/7: replace the base kernel with the OGC LTS kernel.
+# stage 3/8: replace the base kernel with the OGC LTS kernel.
 #
 # Only nvidia-legacy machines run this stage. The closed 580 driver is the last
 # branch that supports Maxwell / Pascal / Volta, and it does not build against

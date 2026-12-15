@@ -1,13 +1,12 @@
-# stage 1/7: the stable Fedora bootc base image with common adaptations.
+# stage 1/8: the stable Fedora bootc base image with common adaptations.
 #
 # Only adaptations every image needs belong here. Desktop packages, drivers
 # and cleanup do not: this stage stays usable directly as the parent of the
 # driver stage.
 #
-# Deliberately no `dnf upgrade` here. The base contents are decided by the
-# upstream stable compose; to move forward, move the BASE tag/digest. Upgrading
-# inside the image would make the same BASE produce different results on two
-# days with no way to tell them apart.
+# The full installed-RPM update is deliberately performed after all component
+# stages in stages/update.Containerfile, so the NVIDIA module can be rebuilt
+# against the final userspace transaction.
 
 ARG BASE=quay.io/fedora/fedora-bootc:latest
 FROM ${BASE}

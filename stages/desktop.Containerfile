@@ -1,4 +1,4 @@
-# stage 5/7: KDE Plasma desktop plus the fcitx5-rime stack and shared shelf.
+# stage 5/8: KDE Plasma desktop plus the fcitx5-rime stack and shared shelf.
 #
 # The desktop groups come from catalog/desktop.toml, copied verbatim from the
 # KDE comps environment. The component shelf and input method packages are

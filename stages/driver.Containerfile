@@ -1,4 +1,8 @@
-# stage 4/7: NVIDIA 580 closed driver block.
+# stage 4/8: NVIDIA 580 closed driver block.
+#
+# The akmods toolchain and exact OGC kernel-devel packages deliberately remain
+# installed until stages/update.Containerfile. That stage performs the final
+# RPM transaction and rebuilds the module against the final NVIDIA userspace.
 
 ARG BASE
 FROM ${BASE}
@@ -22,7 +26,8 @@ RUN set -eux; \
     grep -q '^\[rpmfusion-free-' /etc/yum.repos.d/rpmfusion-fedora.repo; \
     grep -q '^\[rpmfusion-nonfree-' /etc/yum.repos.d/rpmfusion-fedora.repo
 
-# Compile the NVIDIA kernel module for the kernel included in the image.
+# Compile once to catch driver/kernel incompatibility early. Keep the build
+# toolchain and kernel-devel packages so the final RPM update can recompile.
 RUN set -eux; \
     trap 'rc=$?; [ "$rc" -eq 0 ] || { echo "== build failed rc=$rc =="; tail -n 200 /var/cache/akmods/*/*.log 2>/dev/null || true; }' EXIT; \
     kver="$(rpm -q kernel --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort -V | tail -1)"; \
@@ -80,12 +85,9 @@ RUN set -eux; \
     if [ "$REQUIRE_CLOSED" = 1 ]; then test "$module_license" = NVIDIA; fi; \
     depmod -a "$kver"; \
     install -d /etc/dracut.conf.d; \
-    # Same basename as RPM Fusion's /usr/lib config: /etc replaces that file.
-    # This deliberately chooses early NVIDIA module inclusion in initramfs.
     printf '%s\n' \
       'add_drivers+=" nvidia nvidia_modeset nvidia_drm nvidia_uvm "' \
       > /etc/dracut.conf.d/99-nvidia-dracut.conf; \
-    echo "Rebuilding initramfs for kernel $kver"; \
     env DRACUT_NO_XATTR=1 dracut --force --verbose "$initramfs" "$kver"; \
     test -s "$initramfs"; \
     for module in nvidia nvidia_modeset nvidia_drm nvidia_uvm; do \
@@ -95,12 +97,5 @@ RUN set -eux; \
             exit 1; \
         fi; \
     done; \
-    echo "NVIDIA modules verified in initramfs"; \
-    for pkg in akmods kmodtool kernel-devel-matched "kernel-devel-$kver" \
-               gcc cpp make rpm-build; do \
-        if rpm -q "$pkg" >/dev/null 2>&1; then \
-            rpm -e --nodeps "$pkg"; \
-        fi; \
-    done; \
-    rm -rf /run/akmods /var/cache/akmods /usr/lib/rpm/macros.d/macros.nvidia-closed; \
+    echo "Initial NVIDIA modules verified in initramfs"; \
     dnf5 -y clean all

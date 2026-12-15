@@ -1,4 +1,4 @@
-# stage 2/7: third-party repositories.
+# stage 2/8: third-party repositories.
 #
 # RPM Fusion lives here and not in the driver stage: a driver=none image still
 # wants the codecs and multimedia packages that only RPM Fusion ships.

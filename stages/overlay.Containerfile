@@ -1,4 +1,4 @@
-# stage 7/7: static configuration, first-login scripts and the update timer.
+# stage 8/8: static configuration, first-login scripts and update timers.
 #
 # Whatever sits in overlay/ is added to the image, path for path. This stage is
 # last, so it can overwrite a file from any earlier stage.
@@ -42,7 +42,10 @@ RUN set -eux; \
     grep -q 'rd.driver.blacklist=nouveau,nova_core' /usr/lib/bootc/kargs.d/10-nvidia.toml; \
     grep -q 'blacklist nova_core' /usr/lib/modprobe.d/99-nvidia.conf; \
     test -f /etc/flatpak/remotes.d/flathub.flatpakrepo; \
-    systemctl enable bootc-fetch-apply-updates.timer
+    command -v flatpak; \
+    systemctl enable bootc-fetch-apply-updates.timer; \
+    systemctl enable flatpak-system-update.timer; \
+    systemctl --global enable flatpak-user-update.timer
 
 # bootc lint: /boot, /run and /tmp are runtime-owned locations. Package
 # scriptlets may leave kernel metadata or empty state directories there; the

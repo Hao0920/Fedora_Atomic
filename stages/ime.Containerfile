@@ -1,4 +1,4 @@
-# stage 6/7: Rime data layer — 白霜 schemas + 万象 LTS model.
+# stage 6/8: Rime data layer — current 白霜 schemas + 万象 LTS model.
 #
 # The input method itself (fcitx5, fcitx5-rime, librime-octagram) is installed
 # by the desktop stage. This stage only lays down data under
@@ -7,17 +7,25 @@
 # dictionaries, the *.custom.yaml patches and the language model work without
 # anything being copied into $HOME. A user's own rime_frost.custom.yaml still
 # wins over these.
+#
+# URLs and SHA-256 digests are resolved from GitHub release metadata by
+# lib/resolve_rime_assets.py for every build. Missing/invalid digests fail
+# closed; downloaded assets are always checksum-verified.
 
 ARG BASE
 FROM ${BASE}
 
 ARG RIME_DIR=/usr/share/rime-data
-ARG RIME_FROST_URL=https://github.com/gaboolic/rime-frost/releases/download/1.0.6/rime-frost-schemas.zip
-ARG RIME_FROST_SHA256=ef588b6ed789e07125869cc6612961de849b1947dc352e6a8364e91d67ce0a4a
-ARG WANXIANG_URL=https://github.com/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.gram
-ARG WANXIANG_SHA256=8faf066988a00fdd31e0d80f231e0b8db8ea78f3412b3214c700fd3ebb53af0e
+ARG RIME_FROST_URL
+ARG RIME_FROST_SHA256
+ARG WANXIANG_URL
+ARG WANXIANG_SHA256
 
 RUN set -eux; \
+    test -n "$RIME_FROST_URL"; \
+    test -n "$WANXIANG_URL"; \
+    printf '%s' "$RIME_FROST_SHA256" | grep -Eq '^[0-9a-f]{64}$'; \
+    printf '%s' "$WANXIANG_SHA256" | grep -Eq '^[0-9a-f]{64}$'; \
     dnf5 -y install curl unzip; \
     dnf5 -y clean all; \
     mkdir -p "$RIME_DIR"; \
