@@ -1,0 +1,11 @@
+# Kernel arguments the NVIDIA 580 machine needs to bring up KMS and to survive
+# suspend/resume without a corrupted framebuffer.
+#
+# Written through bootc's kargs.d so a fresh install gets them without anyone
+# typing them into grubby. A machine that already carries these arguments
+# keeps a single copy.
+kargs = [
+  "nvidia-drm.modeset=1",
+  "nvidia-drm.fbdev=1",
+  "nvidia.NVreg_PreserveVideoMemoryAllocations=1",
+]
