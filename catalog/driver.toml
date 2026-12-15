@@ -15,7 +15,12 @@ label = "None (AMD / Intel use in-kernel amdgpu / i915 + Mesa)"
 kind = "nvidia"
 label = "NVIDIA 580 (Maxwell / Pascal / Volta, closed module) — GTX 10xx and older"
 akmod = "akmod-nvidia-580xx"
-packages = ["xorg-x11-drv-nvidia-580xx"]
+packages = [
+  "xorg-x11-drv-nvidia-580xx",
+  "xorg-x11-drv-nvidia-580xx-power",
+]
 cuda_package = "xorg-x11-drv-nvidia-580xx-cuda"
-firmware = "drop"          # these cards cannot read GSP firmware: drop it
-require_closed = true      # an open build here means the card would not boot
+# Drop Fedora's nvidia-gpu-firmware RPM at the final image stage. This does
+# not remove firmware files shipped inside the NVIDIA driver RPM itself.
+firmware = "drop"
+require_closed = true
