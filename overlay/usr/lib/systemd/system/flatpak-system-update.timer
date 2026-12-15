@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily system-wide Flatpak application and runtime updates
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=45m
+Persistent=true
+Unit=flatpak-system-update.service
+
+[Install]
+WantedBy=timers.target
