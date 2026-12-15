@@ -57,7 +57,7 @@ jobs:
         uses: ./.github/actions/runner-setup
         with:
           min-free: 45
-          registry-user: ${{ shturl.cc/Rk }}
+          registry-user: ${{ github.actor }}
           registry-token: ${{ github.token }}
 
       # osbuild unpacks the image and roughly two thousand rpm packages into
