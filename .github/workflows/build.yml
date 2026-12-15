@@ -32,13 +32,18 @@ jobs:
         id: list
         shell: bash
         env:
-          PUSH: ${{ github.event_name == 'workflow_dispatch' && inputs.push || 'true' }}
+          PUSH_INPUT: ${{ inputs.push }}
         run: |
           set -euo pipefail
           # Single supported machine for this rewrite.
           machines='["kde-nvidia-legacy"]'
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$PUSH_INPUT" != "true" ]; then
+            push=false
+          else
+            push=true
+          fi
           echo "machine=$machines" >> "$GITHUB_OUTPUT"
-          echo "push=$PUSH" >> "$GITHUB_OUTPUT"
+          echo "push=$push" >> "$GITHUB_OUTPUT"
           echo "building: $machines"
 
   build:
