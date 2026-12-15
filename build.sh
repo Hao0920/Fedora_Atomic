@@ -26,6 +26,7 @@ Usage: bash build.sh [options]
 
 Environment:
   BASE                 override the configured base image
+  CHUNKAH_IMAGE        override the chunkah tool image
 EOF
 }
 
@@ -76,6 +77,8 @@ fi
 
 : "${BASE:?resolver did not provide BASE}"
 : "${CHANNEL:?resolver did not provide CHANNEL}"
+
+CHUNKAH_IMAGE="${CHUNKAH_IMAGE:-quay.io/coreos/chunkah:latest}"
 
 [ -n "$TAG" ] || TAG="$(
   TZ=Asia/Shanghai date +%Y%m%d
@@ -226,14 +229,14 @@ trap cleanup_chunkah EXIT
 podman inspect "$CUR" > "$CFG"
 
 echo "rechunk          $(podman run --rm --platform "$PLATFORM" \
-  --entrypoint /usr/bin/chunkah "$BASE" --version)"
+  --entrypoint /usr/bin/chunkah "$CHUNKAH_IMAGE" --version)"
 
 podman run --rm --platform "$PLATFORM" \
   --mount=type=image,src="$CUR",target=/chunkah \
   -v "$CFG:/chunkah-config.json:ro" \
   -v "$OUT:/run/out" \
   --entrypoint /usr/bin/chunkah \
-  "$BASE" \
+  "$CHUNKAH_IMAGE" \
   build --verbose --compressed --compression-level 9 --max-layers 384 \
   --prune /sysroot/ \
   --label ostree.commit- --label ostree.final-diffid- --label ostree.bootable- \
