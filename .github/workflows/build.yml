@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           # Single supported machine for this rewrite.
           machines='["kde-nvidia-legacy"]'
-          echo "machines=$machines" >> "$GITHUB_OUTPUT"
+          echo "machine=$machines" >> "$GITHUB_OUTPUT"
           echo "push=$PUSH" >> "$GITHUB_OUTPUT"
           echo "building: $machines"
 
