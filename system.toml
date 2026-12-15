@@ -1,0 +1,24 @@
+# System assembly configuration.
+#
+# Single supported machine for this rewrite:
+#   kde-nvidia-legacy  — KDE Plasma on a Pascal/Maxwell/Volta card that only
+#                        works with the NVIDIA 580 closed branch, paired with
+#                        an OGC LTS 6.18 kernel.
+#
+# Baseline: the stable Fedora bootc base image, followed through its `latest`
+# tag. The release number is read from the base image at build time
+# (/usr/lib/os-release VERSION_ID); RPM Fusion and the OGC kernel tag are
+# derived from that number, so nothing here pins 45.
+
+[default]
+machine = "kde-nvidia-legacy"
+
+[machines.kde-nvidia-legacy]
+architecture = "x86_64"
+base = "quay.io/fedora/fedora-bootc:latest"
+channel = "latest"
+driver = "nvidia-580"
+kernel = "ogc-lts"
+desktop = "kde"
+ime = "fcitx5-rime"
+cuda = true
