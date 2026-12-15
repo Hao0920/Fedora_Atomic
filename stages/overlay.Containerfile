@@ -24,10 +24,17 @@ RUN set -eux; \
 
 # bootc lint: /boot, /run and /tmp are runtime-owned locations. Package
 # scriptlets may leave kernel metadata or empty state directories there; the
-# final image must not carry them. The booted kernel and initramfs stay in
+# final image must not carry them. The kernel and initramfs stay in
 # /usr/lib/modules/$kver, where bootc reads them during install/update.
+#
+# Keep the paths injected by podman/buildah for build-time DNS/container
+# metadata: these are bind mounts, not packaged image state, and bootc lint
+# already ignores them. Deleting them here fails with EBUSY.
 RUN set -eux; \
     find /boot -mindepth 1 -maxdepth 1 ! -name EFI -exec rm -rf {} +; \
-    find /run -mindepth 1 -maxdepth 1 -exec rm -rf {} +; \
+    find /run -mindepth 1 -maxdepth 1 \
+      ! -path /run/.containerenv \
+      ! -path /run/systemd \
+      -exec rm -rf {} +; \
     find /tmp -mindepth 1 -maxdepth 1 -exec rm -rf {} +; \
     rm -rf /var/tmp/*
