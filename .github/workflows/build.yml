@@ -1,0 +1,99 @@
+name: build
+
+on:
+  workflow_dispatch:
+    inputs:
+      push:
+        description: "Push the result to ghcr.io"
+        type: boolean
+        default: false
+
+  schedule:
+    - cron: "17 19 * * *"
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: prepare
+    runs-on: ubuntu-24.04
+    outputs:
+      machine: ${{ steps.list.outputs.machine }}
+      push: ${{ steps.list.outputs.push }}
+
+    steps:
+      - name: Resolve the machine matrix
+        id: list
+        shell: bash
+        env:
+          PUSH: ${{ github.event_name == 'workflow_dispatch' && inputs.push || 'true' }}
+        run: |
+          set -euo pipefail
+          # Single supported machine for this rewrite.
+          machines='["kde-nvidia-legacy"]'
+          echo "machines=$machines" >> "$GITHUB_OUTPUT"
+          echo "push=$PUSH" >> "$GITHUB_OUTPUT"
+          echo "building: $machines"
+
+  build:
+    name: (${{ matrix.machine }})
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: ${{ fromJSON(needs.prepare.outputs.machine) }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Runner setup
+        uses: ./.github/actions/runner-setup
+        with:
+          min-free: 30
+          registry-user: ${{ github.actor }}
+          registry-token: ${{ github.token }}
+
+      - name: Validate configuration
+        env:
+          OWNER: ${{ github.repository_owner }}
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          python3 lib/resolve.py --check
+          bash build.sh --owner "$OWNER" --machine "$MACHINE" --dry-run
+
+      - name: Assemble
+        env:
+          OWNER: ${{ github.repository_owner }}
+          MACHINE: ${{ matrix.machine }}
+          PUSH: ${{ needs.prepare.outputs.push }}
+        run: |
+          set -euo pipefail
+          args=(--owner "$OWNER" --machine "$MACHINE")
+          if [ "$PUSH" = "true" ]; then
+            args+=(--push)
+          fi
+          bash build.sh "${args[@]}" 2>&1 | tee "build-$MACHINE.log"
+
+      - name: Keep build logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: build-log-${{ matrix.machine }}-${{ github.run_id }}
+          path: build-${{ matrix.machine }}.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Show built images
+        if: always()
+        run: |
+          podman images --format '{{.Repository}}:{{.Tag}} {{.Size}}' | head -20
