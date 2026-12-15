@@ -21,3 +21,13 @@ RUN set -eux; \
     test -f /usr/lib/modprobe.d/99-nvidia.conf; \
     test -f /etc/flatpak/remotes.d/flathub.flatpakrepo; \
     systemctl enable bootc-fetch-apply-updates.timer
+
+# bootc lint: /boot, /run and /tmp are runtime-owned locations. Package
+# scriptlets may leave kernel metadata or empty state directories there; the
+# final image must not carry them. The booted kernel and initramfs stay in
+# /usr/lib/modules/$kver, where bootc reads them during install/update.
+RUN set -eux; \
+    find /boot -mindepth 1 -maxdepth 1 ! -name EFI -exec rm -rf {} +; \
+    find /run -mindepth 1 -maxdepth 1 -exec rm -rf {} +; \
+    find /tmp -mindepth 1 -maxdepth 1 -exec rm -rf {} +; \
+    rm -rf /var/tmp/*
