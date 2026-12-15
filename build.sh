@@ -228,8 +228,7 @@ trap cleanup_chunkah EXIT
 
 podman inspect "$CUR" > "$CFG"
 
-echo "rechunk          $(podman run --rm --platform "$PLATFORM" \
-  --entrypoint /usr/bin/chunkah "$CHUNKAH_IMAGE" --version)"
+echo "rechunk          $CHUNKAH_IMAGE"
 
 podman run --rm --platform "$PLATFORM" \
   --mount=type=image,src="$CUR",target=/chunkah \
