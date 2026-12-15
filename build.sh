@@ -256,7 +256,6 @@ fi
 podman run --rm --entrypoint bootc "$FINAL" \
   container lint --fatal-warnings \
   --skip sysusers --skip var-tmpfiles \
-  --skip nonempty-run-tmp --skip nonempty-boot
 
 podman rmi "$CUR" || true
 cleanup_chunkah
