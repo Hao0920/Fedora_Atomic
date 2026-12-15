@@ -7,6 +7,8 @@ on:
       - "**.Containerfile"
       - "build.sh"
       - "lib/**"
+      - "stages/**"
+      - "overlay/**"
       - ".github/workflows/build.yml"
       - ".github/actions/runner-setup/**"
   workflow_dispatch:
@@ -61,7 +63,7 @@ jobs:
     name: (${{ matrix.machine }})
     needs: prepare
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 240
     permissions:
       contents: read
       packages: write
@@ -90,7 +92,9 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           MACHINE: ${{ matrix.machine }}
         run: |
+          set -euo pipefail
           python3 lib/resolve.py --check
+          python3 -m py_compile lib/resolve_rime_assets.py
           bash build.sh --owner "$OWNER" --machine "$MACHINE" --dry-run
 
       - name: Assemble
