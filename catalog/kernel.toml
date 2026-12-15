@@ -1,0 +1,20 @@
+# Kernel shelf: which kernel an assembled image boots.
+#
+# stock  = the kernel shipped with the base image.
+# ogc    = an Open Gaming Collective LTS kernel, pulled from the ublue akmods
+#          moving tag `ogc-lts-<release>`. The release number is substituted at
+#          build time; no kernel patch version is pinned here.
+#
+# The NVIDIA 580 branch is the last one that supports Maxwell / Pascal / Volta,
+# and it does not build against the newest upstream DRM API. OGC LTS stays on
+# the 6.18 series, which 580 still builds against, and ublue keeps rebuilding
+# the 580 kmods for it.
+
+[stock]
+kind = "stock"
+label = "Base image kernel"
+
+[ogc-lts]
+kind = "ogc"
+label = "OGC LTS 6.18 kernel (moving tag ogc-lts-<release> from ublue akmods)"
+image_template = "ghcr.io/ublue-os/akmods:ogc-lts-{release}"
