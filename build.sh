@@ -3,12 +3,12 @@
 #
 # Flow:
 #   1. resolve system.toml into validated build variables
-#   2. pull the base image and read its VERSION_ID
-#   3. check only the OGC tag selected by the configured kernel, if any
-#   4. stage builds: base -> repos -> kernel -> driver -> desktop -> ime -> overlay
-#   5. chunkah mandatory: rechunk into RPM-level layers, verify the bootc label,
-#      run bootc container lint
-#   6. tag the immutable version label and the moving channel label; push if --push
+#   2. pull the Fedora stable base image and read VERSION_ID
+#   3. check and pull the configured OGC LTS kernel tag
+#   4. build base -> repos -> kernel -> driver -> desktop -> ime -> update -> overlay
+#   5. update every installed RPM except the protected OGC kernel family
+#   6. rebuild and verify NVIDIA akmods against the final RPM transaction
+#   7. rechunk, verify the bootc label, run bootc container lint, tag and push
 
 set -euo pipefail
 
@@ -51,18 +51,15 @@ done
 
 # ---- Resolve configuration -------------------------------------------------
 
+RESOLVED_FILE="$(mktemp)"
+trap 'rm -f "$RESOLVED_FILE"' EXIT
+
 RESOLVE_ARGS=()
 [ -n "$MACHINE" ] && RESOLVE_ARGS+=(--machine "$MACHINE")
 [ -n "$OWNER" ] && RESOLVE_ARGS+=(--owner "$OWNER")
 
-RESOLVED_FILE="$(mktemp)"
-trap 'rm -f "$RESOLVED_FILE"' EXIT
+python3 lib/resolve.py "${RESOLVE_ARGS[@]}" --format shell > "$RESOLVED_FILE"
 
-if ! python3 lib/resolve.py "${RESOLVE_ARGS[@]}" --format shell > "$RESOLVED_FILE"; then
-  exit 1
-fi
-
-# Variables are shlex-quoted by the resolver; source them into this shell.
 set -a
 # shellcheck source=/dev/null
 . "$RESOLVED_FILE"
@@ -100,8 +97,6 @@ if [ "$DRY" = 1 ]; then
   exit 0
 fi
 
-# ---- Preflight and base release -------------------------------------------
-
 command -v podman >/dev/null 2>&1 || { echo "podman not found" >&2; exit 1; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 not found" >&2; exit 1; }
 
@@ -114,6 +109,8 @@ retry() {
   done
   return 1
 }
+
+# ---- Preflight and base release -------------------------------------------
 
 retry 3 podman pull --platform "$PLATFORM" "$BASE" >/dev/null
 BASE_IMAGE_ID="$(podman image inspect --format '{{.Id}}' "$BASE")"
@@ -171,7 +168,7 @@ podman build --platform "$PLATFORM" \
   --build-arg "BASE=$BASE" \
   -t "$CUR" -f stages/base.Containerfile .
 
-# ---- 2. Repos --------------------------------------------------------------
+# ---- 2. Repositories -------------------------------------------------------
 
 NEXT="$REGISTRY/repos:$TAG"
 podman build --platform "$PLATFORM" \
@@ -180,7 +177,7 @@ podman build --platform "$PLATFORM" \
   -t "$NEXT" -f stages/repos.Containerfile .
 CUR="$NEXT"
 
-# ---- 3. Kernel -------------------------------------------------------------
+# ---- 3. Kernel --------------------------------------------------------------
 
 if [ "$KERNEL_KIND" = "ogc" ]; then
   NEXT="$REGISTRY/kernel-$KERNEL:$TAG"
@@ -191,7 +188,7 @@ if [ "$KERNEL_KIND" = "ogc" ]; then
   CUR="$NEXT"
 fi
 
-# ---- 4. Driver -------------------------------------------------------------
+# ---- 4. Driver --------------------------------------------------------------
 
 if [ "$DRIVER_KIND" = "nvidia" ]; then
   NEXT="$REGISTRY/driver-$DRIVER:$TAG"
@@ -204,7 +201,7 @@ if [ "$DRIVER_KIND" = "nvidia" ]; then
   CUR="$NEXT"
 fi
 
-# ---- 5. Desktop ------------------------------------------------------------
+# ---- 5. Desktop -------------------------------------------------------------
 
 NEXT="$REGISTRY/desktop:$TAG"
 podman build --platform "$PLATFORM" \
@@ -217,16 +214,45 @@ podman build --platform "$PLATFORM" \
   -t "$NEXT" -f stages/desktop.Containerfile .
 CUR="$NEXT"
 
-# ---- 6. IME data layer -----------------------------------------------------
+# ---- 6. Resolve and install current Rime data -------------------------------
+
+RIME_ENV_FILE="$(mktemp)"
+trap 'rm -f "$RIME_ENV_FILE"' EXIT
+python3 lib/resolve_rime_assets.py --format shell > "$RIME_ENV_FILE"
+set -a
+# The resolver shell-quotes every validated URL and digest.
+# shellcheck source=/dev/null
+. "$RIME_ENV_FILE"
+set +a
+rm -f "$RIME_ENV_FILE"
+trap - EXIT
+
+printf 'Rime Frost      %s (%s)\n' "$RIME_FROST_TAG" "$RIME_FROST_SHA256"
+printf 'Wanxiang LTS    %s\n' "$WANXIANG_SHA256"
 
 NEXT="$REGISTRY/ime:$TAG"
 podman build --platform "$PLATFORM" \
   --build-arg "BASE=$CUR" \
+  --build-arg "RIME_FROST_URL=$RIME_FROST_URL" \
+  --build-arg "RIME_FROST_SHA256=$RIME_FROST_SHA256" \
+  --build-arg "WANXIANG_URL=$WANXIANG_URL" \
+  --build-arg "WANXIANG_SHA256=$WANXIANG_SHA256" \
   -t "$NEXT" -f stages/ime.Containerfile .
 CUR="$NEXT"
 
-# ---- 7. Overlay ------------------------------------------------------------
-# This is the last stage with the firmware policy, after all DNF transactions.
+# ---- 7. Full RPM rolling update --------------------------------------------
+
+NEXT="$REGISTRY/update:$TAG"
+podman build --platform "$PLATFORM" \
+  --build-arg "BASE=$CUR" \
+  --build-arg "KERNEL_KIND=$KERNEL_KIND" \
+  --build-arg "DRIVER_KIND=$DRIVER_KIND" \
+  --build-arg "DRIVER_CLOSED=$DRIVER_CLOSED" \
+  --build-arg "AKMOD_PKG=$DRIVER_AKMOD" \
+  -t "$NEXT" -f stages/update.Containerfile .
+CUR="$NEXT"
+
+# ---- 8. Overlay -------------------------------------------------------------
 
 NEXT="$REGISTRY/overlay:$TAG"
 podman build --platform "$PLATFORM" \
@@ -235,7 +261,7 @@ podman build --platform "$PLATFORM" \
   -t "$NEXT" -f stages/overlay.Containerfile .
 CUR="$NEXT"
 
-# ---- 8. Chunkah (mandatory) ------------------------------------------------
+# ---- 9. Chunkah (mandatory) -------------------------------------------------
 
 retry 3 podman pull --platform "$PLATFORM" "$CHUNKAH_IMAGE" >/dev/null
 CHUNKAH_IMAGE_ID="$(podman image inspect --format '{{.Id}}' "$CHUNKAH_IMAGE")"
@@ -286,7 +312,7 @@ podman rmi "$CUR" || true
 cleanup_chunkah
 trap - EXIT
 
-# ---- 9. Tags ---------------------------------------------------------------
+# ---- 10. Tags ---------------------------------------------------------------
 
 podman tag "$FINAL" "$IMAGE:$TAG"
 podman tag "$FINAL" "$IMAGE:$CHANNEL"
