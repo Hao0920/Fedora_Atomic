@@ -8,15 +8,17 @@
 # nothing here pins a release.
 
 ARG BASE
-ARG RELEASE
 
 FROM ${BASE}
+
+ARG RELEASE
 
 RUN set -eux; \
     case "$RELEASE" in \
       [0-9]*) ;; \
       *) echo "unsupported RELEASE: $RELEASE" >&2; exit 1 ;; \
     esac; \
+
     command -v curl >/dev/null 2>&1 || dnf5 -y install curl-minimal; \
     install -d -m 0755 /etc/yum.repos.d /usr/share/pki/rpm-gpg; \
     rm -f /usr/share/dnf5/repos.d/rpmfusion-*.repo \
