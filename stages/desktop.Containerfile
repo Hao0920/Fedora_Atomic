@@ -26,12 +26,19 @@ RUN set -eux; \
     dnf5 -y clean all
 
 # ---- 2. Remove ------------------------------------------------------------
+# Resolve every installed ibus daemon/engine/binding in one transaction so
+# dnf5 can remove related dependencies consistently. ibus-libs stays because
+# plasma-desktop links libibus-1.0.so.5.
 RUN set -eux; \
+    remove_packages=""; \
     for p in $REMOVE; do \
       if rpm -q "$p" >/dev/null 2>&1; then \
-        dnf5 -y remove --no-autoremove "$p"; \
+        remove_packages="$remove_packages $p"; \
       fi; \
     done; \
+    if [ -n "$remove_packages" ]; then \
+      dnf5 -y remove --no-autoremove $remove_packages; \
+    fi; \
     dnf5 -y clean all
 
 # ---- 3. Identity + cleanup ------------------------------------------------
