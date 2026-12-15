@@ -1,11 +1,12 @@
-# Kernel arguments the NVIDIA 580 machine needs to bring up KMS and to survive
-# suspend/resume without a corrupted framebuffer.
+# Kernel arguments the NVIDIA 580 machine needs for KMS, early Nouveau
+# exclusion, and video-memory preservation across suspend/resume.
 #
-# Written through bootc's kargs.d so a fresh install gets them without anyone
-# typing them into grubby. A machine that already carries these arguments
-# keeps a single copy.
+# bootc owns these arguments for fresh installs and image updates. The driver
+# RPM's grubby scriptlets are not the source of truth for this bootc image.
 kargs = [
   "nvidia-drm.modeset=1",
   "nvidia-drm.fbdev=1",
   "nvidia.NVreg_PreserveVideoMemoryAllocations=1",
+  "rd.driver.blacklist=nouveau,nova_core",
+  "modprobe.blacklist=nouveau,nova_core",
 ]
