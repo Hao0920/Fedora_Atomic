@@ -351,7 +351,7 @@ def main():
         "DESKTOP": machine["desktop"],
         "IME": machine["ime"],
         "IME_PACKAGES": " ".join(ime_packages),
-        "GROUPS": " ".join("@" + g for g in desktop.get("groups", [])),
+        "DESKTOP_GROUPS": " ".join("@" + g for g in desktop.get("groups", [])),
         "PACKAGES": " ".join(desktop.get("packages", [])),
         "COMPONENT_PACKAGES": " ".join(component_packages),
         "REMOVE": " ".join(desktop.get("remove", [])),
