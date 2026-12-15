@@ -5,7 +5,6 @@ FROM ${BASE}
 
 ARG AKMOD_PKG
 ARG DRIVER_PKGS
-ARG FIRMWARE=keep
 ARG REQUIRE_CLOSED=0
 
 RUN set -eux; \
@@ -14,10 +13,6 @@ RUN set -eux; \
     case "$REQUIRE_CLOSED" in \
       0|1) ;; \
       *) echo "REQUIRE_CLOSED must be 0 or 1" >&2; exit 1 ;; \
-    esac; \
-    case "$FIRMWARE" in \
-      keep|drop) ;; \
-      *) echo "unsupported FIRMWARE value: $FIRMWARE" >&2; exit 1 ;; \
     esac
 
 # RPM Fusion is configured by stages/repos.Containerfile. Verify it is here
@@ -59,6 +54,10 @@ RUN set -eux; \
     fi; \
     install -d -o akmods -g akmods /run/akmods; \
     dnf5 -y --setopt=install_weak_deps=False install $AKMOD_PKG $DRIVER_PKGS; \
+    rpm -q xorg-x11-drv-nvidia-580xx-power; \
+    for unit in nvidia-suspend.service nvidia-resume.service nvidia-hibernate.service; do \
+        test -f "/usr/lib/systemd/system/$unit"; \
+    done; \
     akmods --force --kernels "$kver"; \
     nvidia_module="$(find "/usr/lib/modules/$kver/extra" -type f -name 'nvidia.ko*' -print -quit)"; \
     test -n "$nvidia_module"; \
@@ -66,12 +65,7 @@ RUN set -eux; \
     echo "NVIDIA core module: $nvidia_module"; \
     echo "NVIDIA module license: $module_license"; \
     case "$module_license" in \
-      NVIDIA) \
-        if [ "$REQUIRE_CLOSED" != 0 ] && [ "$REQUIRE_CLOSED" != 1 ]; then \
-            echo "invalid REQUIRE_CLOSED value" >&2; \
-            exit 1; \
-        fi; \
-        ;; \
+      NVIDIA) ;; \
       "Dual MIT/GPL") \
         if [ "$REQUIRE_CLOSED" = 1 ]; then \
             echo "this driver branch requires a closed NVIDIA module, but an open module was built" >&2; \
@@ -83,28 +77,17 @@ RUN set -eux; \
         exit 1; \
         ;; \
     esac; \
-    if [ "$REQUIRE_CLOSED" = 1 ]; then \
-        test "$module_license" = NVIDIA; \
-    fi; \
+    if [ "$REQUIRE_CLOSED" = 1 ]; then test "$module_license" = NVIDIA; fi; \
     depmod -a "$kver"; \
-    install -d /usr/lib/dracut/dracut.conf.d; \
+    install -d /etc/dracut.conf.d; \
+    # Same basename as RPM Fusion's /usr/lib config: /etc replaces that file.
+    # This deliberately chooses early NVIDIA module inclusion in initramfs.
     printf '%s\n' \
       'add_drivers+=" nvidia nvidia_modeset nvidia_drm nvidia_uvm "' \
-      > /usr/lib/dracut/dracut.conf.d/90-nvidia.conf; \
-    if [ "$FIRMWARE" = drop ]; then \
-        if rpm -q nvidia-gpu-firmware >/dev/null 2>&1; then \
-            rpm -e --nodeps nvidia-gpu-firmware; \
-        else \
-            echo "base ships no nvidia-gpu-firmware, skipping"; \
-        fi; \
-    fi; \
+      > /etc/dracut.conf.d/99-nvidia-dracut.conf; \
     echo "Rebuilding initramfs for kernel $kver"; \
     env DRACUT_NO_XATTR=1 dracut --force --verbose "$initramfs" "$kver"; \
     test -s "$initramfs"; \
-    # NVIDIA ships the satellites as nvidia-modeset.ko / nvidia-drm.ko /
-    # nvidia-uvm.ko, i.e. with a dash, while dracut and modprobe spell the
-    # driver name with an underscore. Accept either spelling here, otherwise
-    # the check rejects an initramfs that actually contains the module.
     for module in nvidia nvidia_modeset nvidia_drm nvidia_uvm; do \
         alt="$(printf '%s' "$module" | tr '_' '-')"; \
         if ! lsinitrd "$initramfs" | grep -Eq "/(${module}|${alt})\.ko(\.(xz|zst|gz))?$"; then \

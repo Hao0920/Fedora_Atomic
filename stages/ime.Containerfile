@@ -7,21 +7,15 @@
 # dictionaries, the *.custom.yaml patches and the language model work without
 # anything being copied into $HOME. A user's own rime_frost.custom.yaml still
 # wins over these.
-#
-# Sources follow upstream releases on every build:
-#   白霜拼音   rime-frost latest          rime-frost-schemas.zip
-#   万象模型   rime-wanxiang-data LTS      wanxiang-lts-zh-hans.gram
-#
-# The 万象 URL must name the LTS tag explicitly: latest points at
-# dict-nightly, which does not carry this .gram (404), so latest/download
-# cannot be used here.
 
 ARG BASE
 FROM ${BASE}
 
 ARG RIME_DIR=/usr/share/rime-data
-ARG RIME_FROST_URL=https://github.com/gaboolic/rime-frost/releases/latest/download/rime-frost-schemas.zip
+ARG RIME_FROST_URL=https://github.com/gaboolic/rime-frost/releases/download/1.0.6/rime-frost-schemas.zip
+ARG RIME_FROST_SHA256=ef588b6ed789e07125869cc6612961de849b1947dc352e6a8364e91d67ce0a4a
 ARG WANXIANG_URL=https://github.com/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.gram
+ARG WANXIANG_SHA256=8faf066988a00fdd31e0d80f231e0b8db8ea78f3412b3214c700fd3ebb53af0e
 
 RUN set -eux; \
     dnf5 -y install curl unzip; \
@@ -29,12 +23,14 @@ RUN set -eux; \
     mkdir -p "$RIME_DIR"; \
     curl -fL --retry 5 --retry-delay 5 --max-time 600 \
       -o /tmp/rime-schemas.zip "$RIME_FROST_URL"; \
-    sha256sum /tmp/rime-schemas.zip; \
+    printf '%s  %s\n' "$RIME_FROST_SHA256" /tmp/rime-schemas.zip \
+      | sha256sum --check --status -; \
     unzip -q -o /tmp/rime-schemas.zip -d "$RIME_DIR"; \
     rm -f /tmp/rime-schemas.zip; \
     curl -fL --retry 5 --retry-delay 5 --max-time 1800 \
       -o "$RIME_DIR/wanxiang-lts-zh-hans.gram" "$WANXIANG_URL"; \
-    sha256sum "$RIME_DIR/wanxiang-lts-zh-hans.gram"; \
+    printf '%s  %s\n' "$WANXIANG_SHA256" \
+      "$RIME_DIR/wanxiang-lts-zh-hans.gram" | sha256sum --check --status -; \
     test -s "$RIME_DIR/wanxiang-lts-zh-hans.gram"; \
     if rpm -q unzip >/dev/null 2>&1; then \
         rpm -e --nodeps unzip; \

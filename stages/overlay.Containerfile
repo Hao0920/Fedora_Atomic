@@ -11,7 +11,27 @@
 ARG BASE
 FROM ${BASE}
 
+ARG FIRMWARE=keep
+
 COPY overlay/ /
+
+# Apply the firmware policy after every DNF transaction in earlier stages.
+# A normal rpm erase is intentional: if a hard RPM dependency exists, fail
+# instead of leaving the final RPM database inconsistent.
+RUN set -eux; \
+    case "$FIRMWARE" in \
+      keep) echo "Keeping nvidia-gpu-firmware policy" ;; \
+      drop) \
+        if rpm -q nvidia-gpu-firmware >/dev/null 2>&1; then \
+          rpm -e nvidia-gpu-firmware; \
+        fi; \
+        if rpm -q nvidia-gpu-firmware >/dev/null 2>&1; then \
+          echo "nvidia-gpu-firmware is still installed after final-stage removal" >&2; \
+          exit 1; \
+        fi; \
+        echo "nvidia-gpu-firmware absent from final image" ;; \
+      *) echo "unsupported FIRMWARE value: $FIRMWARE" >&2; exit 1 ;; \
+    esac
 
 RUN set -eux; \
     chmod 755 /usr/libexec/im-default.sh /usr/libexec/xdg-dirs.sh; \
@@ -19,6 +39,8 @@ RUN set -eux; \
     test -f /etc/xdg/autostart/00-im-default.desktop; \
     test -f /etc/xdg/autostart/10-xdg-dirs.desktop; \
     test -f /usr/lib/modprobe.d/99-nvidia.conf; \
+    grep -q 'rd.driver.blacklist=nouveau,nova_core' /usr/lib/bootc/kargs.d/10-nvidia.toml; \
+    grep -q 'blacklist nova_core' /usr/lib/modprobe.d/99-nvidia.conf; \
     test -f /etc/flatpak/remotes.d/flathub.flatpakrepo; \
     systemctl enable bootc-fetch-apply-updates.timer
 
