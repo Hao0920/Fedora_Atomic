@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+# Build the kde-nvidia-legacy bootc image.
+#
+# Flow:
+#   1. resolve system.toml into validated build variables
+#   2. pull the stable base image, read its VERSION_ID, derive the OGC tag
+#   3. gate A: verify the OGC ogc-<release> and ogc-lts-<release> tags exist
+#   4. stage builds: base -> repos -> kernel -> driver -> desktop -> ime -> overlay
+#   5. chunkah mandatory: rechunk into RPM-level layers, verify the bootc label,
+#      run bootc container lint
+#   6. tag the immutable version label and the moving channel label; push if --push
+
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+usage() {
+  cat <<'EOF'
+Usage: bash build.sh [options]
+
+  --machine NAME       machine block from system.toml
+  --tag TAG            image tag (default: UTC+8 date + short git sha)
+  --owner NAME         registry owner
+  --push               push TAG and move the configured channel tag
+  --dry-run            print the resolved assembly and exit
+
+Environment:
+  BASE                 override the configured base image
+EOF
+}
+
+BASE_OVERRIDE="${BASE:-}"
+MACHINE=""
+TAG=""
+OWNER=""
+PUSH=0
+DRY=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --machine) MACHINE="${2:?--machine needs a value}"; shift 2 ;;
+    --tag) TAG="${2:?--tag needs a value}"; shift 2 ;;
+    --owner) OWNER="${2:?--owner needs a value}"; shift 2 ;;
+    --push) PUSH=1; shift ;;
+    --dry-run) DRY=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+
+# ---- Resolve configuration -------------------------------------------------
+
+RESOLVE_ARGS=()
+[ -n "$MACHINE" ] && RESOLVE_ARGS+=(--machine "$MACHINE")
+[ -n "$OWNER" ] && RESOLVE_ARGS+=(--owner "$OWNER")
+
+RESOLVED_FILE="$(mktemp)"
+trap 'rm -f "$RESOLVED_FILE"' EXIT
+
+if ! python3 lib/resolve.py "${RESOLVE_ARGS[@]}" --format shell > "$RESOLVED_FILE"; then
+  exit 1
+fi
+
+# Variables are shlex-quoted by the resolver; source them into this shell.
+set -a
+# shellcheck source=/dev/null
+. "$RESOLVED_FILE"
+set +a
+
+rm -f "$RESOLVED_FILE"
+trap - EXIT
+
+if [ -n "$BASE_OVERRIDE" ]; then
+  BASE="$BASE_OVERRIDE"
+fi
+
+: "${BASE:?resolver did not provide BASE}"
+: "${CHANNEL:?resolver did not provide CHANNEL}"
+
+[ -n "$TAG" ] || TAG="$(
+  TZ=Asia/Shanghai date +%Y%m%d
+)-$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
+
+REGISTRY="ghcr.io/$OWNER"
+
+echo "machine          $MACHINE"
+echo "platform         $PLATFORM"
+echo "image            $IMAGE:$TAG"
+echo "channel          $IMAGE:$CHANNEL"
+echo "base             $BASE"
+echo "driver           $DRIVER (kind=$DRIVER_KIND)"
+echo "desktop          $DESKTOP / $IME"
+echo "kernel           $KERNEL (kind=$KERNEL_KIND)"
+echo "push             $PUSH"
+
+if [ "$DRY" = 1 ]; then
+  exit 0
+fi
+
+# ---- Gate A: base release and OGC tags ------------------------------------
+
+retry() {
+  local n="$1"; shift
+  local i
+  for i in $(seq 1 "$n"); do
+    "$@" && return 0
+    [ "$i" -lt "$n" ] && sleep $((i * 15))
+  done
+  return 1
+}
+
+retry 3 podman pull --platform "$PLATFORM" "$BASE" >/dev/null
+
+RELEASE="$(podman run --rm --entrypoint cat "$BASE" /usr/lib/os-release \
+  | awk -F= '/^VERSION_ID=/{gsub(/"/, "", $2); print $2}')"
+case "$RELEASE" in
+  [0-9]*) ;;
+  *) echo "cannot read VERSION_ID from base $BASE" >&2; exit 1 ;;
+esac
+
+OGC_REPO="ublue-os/akmods"
+OGC_IMAGE="${KERNEL_IMAGE_TEMPLATE/\{\release\}/$RELEASE}"
+
+TOKEN="$(curl -fsS "https://ghcr.io/token?scope=repository:${OGC_REPO}:pull" \
+  | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')"
+
+tag_exists() {
+  local tag="$1" code
+  code="$(curl -s -o /dev/null -w '%{http_code}' \
+    -H "Authorization: Bearer $TOKEN" \
+    -H 'Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.oci.image.manifest.v1+json' \
+    "https://ghcr.io/v2/${OGC_REPO}/manifests/${tag}")"
+  [ "$code" = "200" ]
+}
+
+if ! tag_exists "ogc-$RELEASE" || ! tag_exists "ogc-lts-$RELEASE"; then
+  echo "gate A: missing OGC tags ogc-$RELEASE / ogc-lts-$RELEASE; refusing to build" >&2
+  exit 1
+fi
+
+echo "release          $RELEASE"
+echo "OGC image        $OGC_IMAGE"
+
+command -v podman >/dev/null || { echo "podman not found" >&2; exit 1; }
+
+# ---- 1. Base ---------------------------------------------------------------
+
+CUR="$REGISTRY/base:$TAG"
+podman build --platform "$PLATFORM" \
+  --build-arg "BASE=$BASE" \
+  -t "$CUR" -f stages/base.Containerfile .
+
+# ---- 2. Repos --------------------------------------------------------------
+
+NEXT="$REGISTRY/repos:$TAG"
+podman build --platform "$PLATFORM" \
+  --build-arg "BASE=$CUR" \
+  --build-arg "RELEASE=$RELEASE" \
+  -t "$NEXT" -f stages/repos.Containerfile .
+CUR="$NEXT"
+
+# ---- 3. Kernel -------------------------------------------------------------
+
+if [ "$KERNEL_KIND" = "ogc" ]; then
+  NEXT="$REGISTRY/kernel-$KERNEL:$TAG"
+  podman build --platform "$PLATFORM" \
+    --build-arg "BASE=$CUR" \
+    --build-arg "OGC_IMAGE=$OGC_IMAGE" \
+    -t "$NEXT" -f stages/kernel.Containerfile .
+  CUR="$NEXT"
+fi
+
+# ---- 4. Driver -------------------------------------------------------------
+
+if [ "$DRIVER_KIND" = "nvidia" ]; then
+  NEXT="$REGISTRY/driver-$DRIVER:$TAG"
+  podman build --platform "$PLATFORM" \
+    --build-arg "BASE=$CUR" \
+    --build-arg "AKMOD_PKG=$DRIVER_AKMOD" \
+    --build-arg "DRIVER_PKGS=$DRIVER_PKGS" \
+    --build-arg "FIRMWARE=$DRIVER_FIRMWARE" \
+    --build-arg "REQUIRE_CLOSED=$DRIVER_CLOSED" \
+    -t "$NEXT" -f stages/driver.Containerfile .
+  CUR="$NEXT"
+fi
+
+# ---- 5. Desktop ------------------------------------------------------------
+
+NEXT="$REGISTRY/desktop:$TAG"
+podman build --platform "$PLATFORM" \
+  --build-arg "BASE=$CUR" \
+  --build-arg "GROUPS=$GROUPS" \
+  --build-arg "PACKAGES=$PACKAGES" \
+  --build-arg "COMPONENT_PACKAGES=$COMPONENT_PACKAGES" \
+  --build-arg "IME_PACKAGES=$IME_PACKAGES" \
+  --build-arg "REMOVE=$REMOVE" \
+  -t "$NEXT" -f stages/desktop.Containerfile .
+CUR="$NEXT"
+
+# ---- 6. IME data layer -----------------------------------------------------
+
+NEXT="$REGISTRY/ime:$TAG"
+podman build --platform "$PLATFORM" \
+  --build-arg "BASE=$CUR" \
+  -t "$NEXT" -f stages/ime.Containerfile .
+CUR="$NEXT"
+
+# ---- 7. Overlay ------------------------------------------------------------
+
+NEXT="$REGISTRY/overlay:$TAG"
+podman build --platform "$PLATFORM" \
+  --build-arg "BASE=$CUR" \
+  -t "$NEXT" -f stages/overlay.Containerfile .
+CUR="$NEXT"
+
+# ---- 8. Chunkah (mandatory) ------------------------------------------------
+
+CFG="$(mktemp)"
+OUT="$(mktemp -d "$PWD/.chunkah.XXXXXX")"
+cleanup_chunkah() {
+  rm -rf "$OUT"
+  rm -f "$CFG"
+}
+trap cleanup_chunkah EXIT
+
+podman inspect "$CUR" > "$CFG"
+
+echo "rechunk          $(podman run --rm --platform "$PLATFORM" \
+  --entrypoint /usr/bin/chunkah "$BASE" --version)"
+
+podman run --rm --platform "$PLATFORM" \
+  --mount=type=image,src="$CUR",target=/chunkah \
+  -v "$CFG:/chunkah-config.json:ro" \
+  -v "$OUT:/run/out" \
+  --entrypoint /usr/bin/chunkah \
+  "$BASE" \
+  build --verbose --compressed --compression-level 9 --max-layers 384 \
+  --prune /sysroot/ \
+  --label ostree.commit- --label ostree.final-diffid- --label ostree.bootable- \
+  --label ostree.linux- --label rpmostree.inputhash- \
+  --annotation "org.opencontainers.image.version=$TAG" \
+  --config /chunkah-config.json \
+  --output oci:/run/out/chunked
+
+FINAL="$(podman pull --quiet "oci:$OUT/chunked")"
+
+BOOTC_LABEL="$(podman image inspect "$FINAL" \
+  --format '{{ index .Labels "containers.bootc" }}')"
+if [ "$BOOTC_LABEL" != "1" ]; then
+  echo "Chunkah output is missing required containers.bootc=1 label" >&2
+  exit 1
+fi
+
+podman run --rm --entrypoint bootc "$FINAL" \
+  container lint --fatal-warnings \
+  --skip sysusers --skip var-tmpfiles \
+  --skip nonempty-run-tmp --skip nonempty-boot
+
+podman rmi "$CUR" || true
+cleanup_chunkah
+trap - EXIT
+
+# ---- 9. Tags ---------------------------------------------------------------
+
+podman tag "$FINAL" "$IMAGE:$TAG"
+podman tag "$FINAL" "$IMAGE:$CHANNEL"
+
+if [ "$PUSH" = 0 ]; then
+  echo "built: $IMAGE:$TAG (not pushed)"
+  echo "channel tag: $IMAGE:$CHANNEL (not pushed)"
+  exit 0
+fi
+
+retry 3 podman push "$IMAGE:$TAG"
+retry 3 podman push "$IMAGE:$CHANNEL"
+
+echo "pushed: $IMAGE:$TAG"
+echo "pushed: $IMAGE:$CHANNEL"
