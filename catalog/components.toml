@@ -1,0 +1,90 @@
+# Shared component shelf. A desktop opts into components by name in
+# catalog/desktop.toml; one place decides what the image contains.
+#
+# Every name must resolve in Fedora stable plus RPM Fusion free/nonfree.
+# RPM Fusion packages are marked in the comments below.
+
+# Fonts and CJK: without default-fonts-cjk-sans Chinese text falls back to a
+# bitmap face; glibc-all-langpacks keeps non-English locales usable.
+[fonts]
+packages = [
+  "default-fonts",
+  "default-fonts-core-emoji",
+  "default-fonts-cjk-sans",
+  "google-noto-color-emoji-fonts",
+  "google-noto-emoji-fonts",
+  "google-noto-sans-cjk-vf-fonts",
+  "fira-code-fonts",
+  "jetbrains-mono-fonts-all",
+  "glibc-all-langpacks",
+  "langpacks-fonts-zh_CN",
+  "langpacks-fonts-zh_TW",
+]
+
+# Modern CLI replacements: small, no service, no conflict with a desktop.
+[cli]
+packages = [
+  "ripgrep",
+  "fd-find",
+  "zoxide",
+  "eza",
+  "fzf",
+  "bat",
+  "fastfetch",
+  "duf",
+  "gum",
+  "btop",
+  "brightnessctl",
+  "playerctl",
+  "jq",
+  "tree",
+  "unzip",
+]
+
+# libvirt/qemu with TPM and OVMF, so Windows 11 guests and Secure Boot work.
+[virtualisation]
+packages = [
+  "libvirt",
+  "qemu-kvm",
+  "swtpm",
+  "swtpm-tools",
+  "edk2-ovmf",
+  "dnsmasq",
+  "virt-manager",
+  "guestfs-tools",
+  "spice-vdagent",
+]
+
+# Hardware video/audio codecs. libfreeaptx and pipewire-codec-aptx come from
+# RPM Fusion free; the rest from Fedora.
+[codecs]
+packages = [
+  "libfreeaptx",
+  "pipewire-codec-aptx",
+  "gstreamer1-plugins-bad-free-extras",
+  "libbluray",
+  "libbluray-utils",
+  "gstreamer1-plugin-openh264",
+  "gstreamer1-plugins-good-extras",
+]
+
+# Desktop plumbing: zram (a bootc image has no swap partition), power
+# profiles, XDG dirs, the GTK portal backend, Flatpak.
+[system-tools]
+packages = [
+  "zram-generator",
+  "tuned-ppd",
+  "xdg-user-dirs",
+  "xdg-desktop-portal-gtk",
+  "flatpak",
+]
+
+# Cross-desktop quality of life: GTK3 apps that follow a dark theme, a
+# graphical diff tool, a terminal not tied to one desktop.
+[extras]
+packages = [
+  "adw-gtk3-theme",
+  "meld",
+  "kitty",
+  "qt6-qtdeclarative",
+]
