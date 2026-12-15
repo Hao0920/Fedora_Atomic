@@ -192,7 +192,7 @@ fi
 NEXT="$REGISTRY/desktop:$TAG"
 podman build --platform "$PLATFORM" \
   --build-arg "BASE=$CUR" \
-  --build-arg "GROUPS=$GROUPS" \
+  --build-arg "GROUPS=$DESKTOP_GROUPS" \
   --build-arg "PACKAGES=$PACKAGES" \
   --build-arg "COMPONENT_PACKAGES=$COMPONENT_PACKAGES" \
   --build-arg "IME_PACKAGES=$IME_PACKAGES" \
