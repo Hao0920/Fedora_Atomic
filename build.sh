@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Build the kde-nvidia-legacy bootc image.
+# Build the configured Fedora bootc image.
 #
 # Flow:
 #   1. resolve system.toml into validated build variables
-#   2. pull the stable base image, read its VERSION_ID, derive the OGC tag
-#   3. gate A: verify the OGC ogc-<release> and ogc-lts-<release> tags exist
+#   2. pull the base image and read its VERSION_ID
+#   3. check only the OGC tag selected by the configured kernel, if any
 #   4. stage builds: base -> repos -> kernel -> driver -> desktop -> ime -> overlay
 #   5. chunkah mandatory: rechunk into RPM-level layers, verify the bootc label,
 #      run bootc container lint
@@ -15,7 +15,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 usage() {
-  cat <<'EOF'
+  cat <<'USAGE'
 Usage: bash build.sh [options]
 
   --machine NAME       machine block from system.toml
@@ -27,7 +27,7 @@ Usage: bash build.sh [options]
 Environment:
   BASE                 override the configured base image
   CHUNKAH_IMAGE        override the chunkah tool image
-EOF
+USAGE
 }
 
 BASE_OVERRIDE="${BASE:-}"
@@ -37,7 +37,7 @@ OWNER=""
 PUSH=0
 DRY=0
 
-while [ $# -gt 0 ]; do
+while [ "$#" -gt 0 ]; do
   case "$1" in
     --machine) MACHINE="${2:?--machine needs a value}"; shift 2 ;;
     --tag) TAG="${2:?--tag needs a value}"; shift 2 ;;
@@ -86,21 +86,24 @@ CHUNKAH_IMAGE="${CHUNKAH_IMAGE:-quay.io/coreos/chunkah:latest}"
 
 REGISTRY="ghcr.io/$OWNER"
 
-echo "machine          $MACHINE"
-echo "platform         $PLATFORM"
-echo "image            $IMAGE:$TAG"
-echo "channel          $IMAGE:$CHANNEL"
-echo "base             $BASE"
-echo "driver           $DRIVER (kind=$DRIVER_KIND)"
-echo "desktop          $DESKTOP / $IME"
-echo "kernel           $KERNEL (kind=$KERNEL_KIND)"
-echo "push             $PUSH"
+printf 'machine          %s\n' "$MACHINE"
+printf 'platform         %s\n' "$PLATFORM"
+printf 'image            %s:%s\n' "$IMAGE" "$TAG"
+printf 'channel          %s:%s\n' "$IMAGE" "$CHANNEL"
+printf 'base             %s\n' "$BASE"
+printf 'driver           %s (kind=%s)\n' "$DRIVER" "$DRIVER_KIND"
+printf 'desktop          %s / %s\n' "$DESKTOP" "$IME"
+printf 'kernel           %s (kind=%s)\n' "$KERNEL" "$KERNEL_KIND"
+printf 'push             %s\n' "$PUSH"
 
 if [ "$DRY" = 1 ]; then
   exit 0
 fi
 
-# ---- Gate A: base release and OGC tags ------------------------------------
+# ---- Preflight and base release -------------------------------------------
+
+command -v podman >/dev/null 2>&1 || { echo "podman not found" >&2; exit 1; }
+command -v python3 >/dev/null 2>&1 || { echo "python3 not found" >&2; exit 1; }
 
 retry() {
   local n="$1"; shift
@@ -113,6 +116,10 @@ retry() {
 }
 
 retry 3 podman pull --platform "$PLATFORM" "$BASE" >/dev/null
+BASE_IMAGE_ID="$(podman image inspect --format '{{.Id}}' "$BASE")"
+BASE_DIGEST="$(podman image inspect --format '{{.Digest}}' "$BASE" 2>/dev/null || true)"
+printf 'base image id    %s\n' "$BASE_IMAGE_ID"
+printf 'base digest      %s\n' "${BASE_DIGEST:-unavailable}"
 
 RELEASE="$(podman run --rm --entrypoint cat "$BASE" /usr/lib/os-release \
   | awk -F= '/^VERSION_ID=/{gsub(/"/, "", $2); print $2}')"
@@ -121,30 +128,41 @@ case "$RELEASE" in
   *) echo "cannot read VERSION_ID from base $BASE" >&2; exit 1 ;;
 esac
 
-OGC_REPO="ublue-os/akmods"
-OGC_IMAGE="${KERNEL_IMAGE_TEMPLATE/\{\release\}/$RELEASE}"
+OGC_IMAGE=""
 
-TOKEN="$(curl -fsS "https://ghcr.io/token?scope=repository:${OGC_REPO}:pull" \
-  | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')"
+# ---- Gate A: check only the configured OGC kernel tag ---------------------
 
-tag_exists() {
-  local tag="$1" code
-  code="$(curl -s -o /dev/null -w '%{http_code}' \
-    -H "Authorization: Bearer $TOKEN" \
-    -H 'Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.oci.image.manifest.v1+json' \
-    "https://ghcr.io/v2/${OGC_REPO}/manifests/${tag}")"
-  [ "$code" = "200" ]
-}
+if [ "$KERNEL_KIND" = "ogc" ]; then
+  command -v curl >/dev/null 2>&1 || { echo "curl not found" >&2; exit 1; }
+  OGC_REPO="ublue-os/akmods"
+  OGC_IMAGE="${KERNEL_IMAGE_TEMPLATE//\{release\}/$RELEASE}"
+  OGC_TAG="${OGC_IMAGE##*:}"
 
-if ! tag_exists "ogc-$RELEASE" || ! tag_exists "ogc-lts-$RELEASE"; then
-  echo "gate A: missing OGC tags ogc-$RELEASE / ogc-lts-$RELEASE; refusing to build" >&2
-  exit 1
+  TOKEN="$(curl -fsS "https://ghcr.io/token?scope=repository:${OGC_REPO}:pull" \
+    | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')"
+
+  tag_exists() {
+    local tag="$1" code
+    code="$(curl -s -o /dev/null -w '%{http_code}' \
+      -H "Authorization: Bearer $TOKEN" \
+      -H 'Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.oci.image.manifest.v1+json' \
+      "https://ghcr.io/v2/${OGC_REPO}/manifests/${tag}")"
+    [ "$code" = "200" ]
+  }
+
+  if ! tag_exists "$OGC_TAG"; then
+    echo "gate A: missing OGC tag $OGC_TAG; refusing to build" >&2
+    exit 1
+  fi
+  retry 3 podman pull --platform "$PLATFORM" "$OGC_IMAGE" >/dev/null
+  OGC_IMAGE_ID="$(podman image inspect --format '{{.Id}}' "$OGC_IMAGE")"
+  OGC_DIGEST="$(podman image inspect --format '{{.Digest}}' "$OGC_IMAGE" 2>/dev/null || true)"
+  printf 'OGC image        %s\n' "$OGC_IMAGE"
+  printf 'OGC image id     %s\n' "$OGC_IMAGE_ID"
+  printf 'OGC digest       %s\n' "${OGC_DIGEST:-unavailable}"
 fi
 
-echo "release          $RELEASE"
-echo "OGC image        $OGC_IMAGE"
-
-command -v podman >/dev/null || { echo "podman not found" >&2; exit 1; }
+printf 'release          %s\n' "$RELEASE"
 
 # ---- 1. Base ---------------------------------------------------------------
 
@@ -181,7 +199,6 @@ if [ "$DRIVER_KIND" = "nvidia" ]; then
     --build-arg "BASE=$CUR" \
     --build-arg "AKMOD_PKG=$DRIVER_AKMOD" \
     --build-arg "DRIVER_PKGS=$DRIVER_PKGS" \
-    --build-arg "FIRMWARE=$DRIVER_FIRMWARE" \
     --build-arg "REQUIRE_CLOSED=$DRIVER_CLOSED" \
     -t "$NEXT" -f stages/driver.Containerfile .
   CUR="$NEXT"
@@ -209,14 +226,22 @@ podman build --platform "$PLATFORM" \
 CUR="$NEXT"
 
 # ---- 7. Overlay ------------------------------------------------------------
+# This is the last stage with the firmware policy, after all DNF transactions.
 
 NEXT="$REGISTRY/overlay:$TAG"
 podman build --platform "$PLATFORM" \
   --build-arg "BASE=$CUR" \
+  --build-arg "FIRMWARE=$DRIVER_FIRMWARE" \
   -t "$NEXT" -f stages/overlay.Containerfile .
 CUR="$NEXT"
 
 # ---- 8. Chunkah (mandatory) ------------------------------------------------
+
+retry 3 podman pull --platform "$PLATFORM" "$CHUNKAH_IMAGE" >/dev/null
+CHUNKAH_IMAGE_ID="$(podman image inspect --format '{{.Id}}' "$CHUNKAH_IMAGE")"
+CHUNKAH_DIGEST="$(podman image inspect --format '{{.Digest}}' "$CHUNKAH_IMAGE" 2>/dev/null || true)"
+printf 'chunkah image id %s\n' "$CHUNKAH_IMAGE_ID"
+printf 'chunkah digest   %s\n' "${CHUNKAH_DIGEST:-unavailable}"
 
 CFG="$(mktemp)"
 OUT="$(mktemp -d "$PWD/.chunkah.XXXXXX")"
@@ -228,7 +253,7 @@ trap cleanup_chunkah EXIT
 
 podman inspect "$CUR" > "$CFG"
 
-echo "rechunk          $CHUNKAH_IMAGE"
+printf 'rechunk          %s\n' "$CHUNKAH_IMAGE"
 
 podman run --rm --platform "$PLATFORM" \
   --mount=type=image,src="$CUR",target=/chunkah \
@@ -255,7 +280,7 @@ fi
 
 podman run --rm --entrypoint bootc "$FINAL" \
   container lint --fatal-warnings \
-  --skip sysusers --skip var-tmpfiles \
+  --skip sysusers --skip var-tmpfiles
 
 podman rmi "$CUR" || true
 cleanup_chunkah
