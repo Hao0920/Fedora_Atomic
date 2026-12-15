@@ -40,9 +40,6 @@ RUN set -eux; \
     printf '%s  %s\n' "$WANXIANG_SHA256" \
       "$RIME_DIR/wanxiang-lts-zh-hans.gram" | sha256sum --check --status -; \
     test -s "$RIME_DIR/wanxiang-lts-zh-hans.gram"; \
-    if rpm -q unzip >/dev/null 2>&1; then \
-        rpm -e --nodeps unzip; \
-    fi; \
     dnf5 -y clean all; \
     rm -f /var/log/dnf5.log* /var/log/dnf.log* /var/log/hawkey.log* \
       /var/log/akmods/akmods.log*; \
