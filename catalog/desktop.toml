@@ -1,0 +1,7 @@
+# Desktop shelf: one entry per desktop.
+
+[kde]
+groups = ["kde-desktop-environment"]
+packages = []
+components = ["fonts", "cli", "codecs", "system-tools", "extras"]
+remove = []
