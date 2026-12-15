@@ -1,0 +1,6 @@
+[Unit]
+Description=Update this user's Flatpak applications and runtimes
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flatpak update --user --noninteractive --assumeyes
