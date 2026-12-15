@@ -30,12 +30,10 @@ RUN set -eux; \
 # toolchain and kernel-devel packages so the final RPM update can recompile.
 RUN set -eux; \
     trap 'rc=$?; [ "$rc" -eq 0 ] || { echo "== build failed rc=$rc =="; tail -n 200 /var/cache/akmods/*/*.log 2>/dev/null || true; }' EXIT; \
-    kver="$(rpm -q kernel --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort -V | tail -1)"; \
+    kver="$(rpm -q kernel --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -E 'ogc' | sort -V | tail -1)"; \
     test -n "$kver"; \
-    echo "kernel: $kver"; \
+    echo "OGC kernel: $kver"; \
     test -d "/usr/lib/modules/$kver"; \
-    module_dir_count="$(find /usr/lib/modules -mindepth 1 -maxdepth 1 -type d | wc -l)"; \
-    test "$module_dir_count" -eq 1; \
     initramfs="/usr/lib/modules/$kver/initramfs.img"; \
     test -f "$initramfs"; \
     command -v dracut >/dev/null 2>&1; \
